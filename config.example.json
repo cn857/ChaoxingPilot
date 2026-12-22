@@ -1,0 +1,64 @@
+{
+  "account": {
+    "username": "",
+    "password": "",
+    "remember_password": true,
+    "auto_restore_cookies": true
+  },
+  "task": {
+    "mode": "all",
+    "full_score": false,
+    "no_submit": false,
+    "show_prompt": false,
+    "video_speed": 1.5,
+    "browser_fallback": true,
+    "browser_show_window": false
+  },
+  "tiku": {
+    "enabled": true,
+    "providers": [
+      "TikuGo",
+      "TikuAdapter",
+      "AI"
+    ],
+    "adapter_url": "http://localhost:8060/adapter-service/search",
+    "adapter_cache_enabled": true,
+    "adapter_save_mode": "http",
+    "adapter_save_url": "",
+    "adapter_save_token": "",
+    "adapter_username": "admin",
+    "adapter_password": "123456",
+    "adapter_sqlite_path": "",
+    "adapter_cache_unverified": true,
+    "adapter_auto_start": true,
+    "adapter_auto_stop": true,
+    "tokens": "",
+    "like_search": false,
+    "like_vision": true,
+    "like_model": "glm-4.5-air",
+    "go_authorization": "",
+    "go_min_interval": 1.0,
+    "siliconflow_key": "",
+    "siliconflow_model": "Qwen/Qwen2.5-7B-Instruct",
+    "siliconflow_endpoint": "https://api.siliconflow.cn/v1/chat/completions",
+    "llm_models": [
+      {
+        "name": "DeepSeek / OpenAI兼容",
+        "model": "deepseek-chat",
+        "url": "https://api.deepseek.com/v1",
+        "key": "",
+        "enabled": true,
+        "min_interval": 1.5
+      }
+    ],
+    "http_proxy": "",
+    "delay": 0.5,
+    "cover_rate": 0.0,
+    "true_list": "正确,对,√,是,true,t,1,yes,y",
+    "false_list": "错误,错,×,否,不对,不正确,false,f,0,no,n"
+  },
+  "ui": {
+    "appearance_mode": "System",
+    "window_geometry": "1120x740"
+  }
+}

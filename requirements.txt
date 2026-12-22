@@ -1,0 +1,10 @@
+requests
+pycryptodome
+beautifulsoup4
+numpy
+fonttools
+pillow
+opencv-python
+ddddocr
+PySide6-Fluent-Widgets
+pyinstaller

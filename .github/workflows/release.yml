@@ -1,0 +1,178 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release 标签名（如 v1.0.0；留空自动生成草稿预览标签）'
+        required: false
+        type: string
+        default: ''
+      tiku_adapter_tag:
+        description: '上游 TikuAdapter 版本标签（默认 latest）'
+        required: false
+        type: string
+        default: 'latest'
+      draft:
+        description: '发布为草稿（Draft）'
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: '标记为预发布（Prerelease）'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Fetch official TikuAdapter (SHA256 verified)
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TIKU_TAG: ${{ inputs.tiku_adapter_tag || 'latest' }}
+        run: |
+          python scripts/fetch_tiku_adapter.py --tag "$env:TIKU_TAG" --dest tikuAdapter --metadata-out "$env:RUNNER_TEMP/tiku_adapter_meta.json"
+
+      - name: Run unit tests
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          CHAOXING_NO_CRASH_DIALOG: '1'
+        run: |
+          python -m unittest discover -s tests -v
+
+      - name: Build and archive all .tar.gz variants
+        shell: pwsh
+        run: |
+          python build_exe.py --all-variants --use-current-python
+
+      - name: Verify Lite and Full packaged executables
+        shell: pwsh
+        run: |
+          python -c "
+          import ctypes, json, pathlib, shutil, subprocess, tarfile, tempfile
+
+          dist = pathlib.Path('dist')
+          kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+          kernel32.GetFileAttributesW.argtypes = [ctypes.c_wchar_p]
+          kernel32.GetFileAttributesW.restype = ctypes.c_uint32
+
+          def verify_variant(archive_name, check_adapter):
+              td = pathlib.Path(tempfile.mkdtemp(prefix='cx_ci_verify_'))
+              try:
+                  with tarfile.open(dist / archive_name, 'r:gz') as tf:
+                      tf.extractall(td, filter='data')
+                  app = td / 'ChaoxingPilot'
+                  exe = app / 'ChaoxingPilot.exe'
+                  internal = app / '.internal'
+                  assert exe.is_file(), f'Missing {exe}'
+                  assert internal.is_dir(), f'Missing {internal}'
+                  if not check_adapter:
+                      assert sorted(p.name for p in app.iterdir()) == ['.internal', 'ChaoxingPilot.exe'], f'Unexpected Lite layout: {list(app.iterdir())}'
+                  else:
+                      assert (app / 'data' / 'tikuAdapter' / 'tikuAdapter.exe').is_file(), 'Missing bundled tikuAdapter.exe'
+
+                  report_path = td / 'self_check.json'
+                  cmd = [str(exe), '--self-check', str(report_path), '--check-edge']
+                  if check_adapter:
+                      cmd.append('--check-adapter')
+                  res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+                  assert res.returncode == 0, f'{archive_name} self-check failed ({res.returncode}): {res.stderr}'
+                  report = json.loads(report_path.read_text(encoding='utf-8'))
+                  assert report.get('ok') is True, f'{archive_name} report not ok: {report}'
+
+                  attrs = int(kernel32.GetFileAttributesW(str(internal)))
+                  assert (attrs & 0x02) and not (attrs & 0x04), f'{archive_name} .internal attrs unexpected: {hex(attrs)}'
+                  assert not (app / 'logs' / 'startup_error.log').exists(), f'{archive_name} emitted startup_error.log'
+                  print(f'[OK] Verified {archive_name}: ok=True, .internal attrs={hex(attrs)}')
+              finally:
+                  shutil.rmtree(td, ignore_errors=True)
+
+          verify_variant('ChaoxingPilot-Lite.tar.gz', check_adapter=False)
+          verify_variant('ChaoxingPilot.tar.gz', check_adapter=True)
+          "
+
+      - name: Prepare Release metadata and notes
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if ($env:EVENT_NAME -eq 'push') {
+            $tag = $env:REF_NAME
+            $draft = 'false'
+            $prerelease = if ($tag -match '-(alpha|beta|rc)') { 'true' } else { 'false' }
+          } elseif ([string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $tag = "v0.0.0-build.$env:RUN_NUMBER"
+            $draft = 'true'
+            $prerelease = 'true'
+          } else {
+            $tag = $env:INPUT_TAG.Trim()
+            $draft = if ($env:INPUT_DRAFT -eq 'true') { 'true' } else { 'false' }
+            $prerelease = if ($env:INPUT_PRERELEASE -eq 'true') { 'true' } else { 'false' }
+          }
+
+          "tag_name=$tag" >> $env:GITHUB_OUTPUT
+          "draft=$draft" >> $env:GITHUB_OUTPUT
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
+
+          python scripts/render_release_notes.py `
+            --tag "$tag" `
+            --changelog CHANGELOG.md `
+            --dist-dir dist `
+            --sha256-file dist/SHA256SUMS.txt `
+            --adapter-meta "$env:RUNNER_TEMP/tiku_adapter_meta.json" `
+            --repo "${{ github.repository }}" `
+            --output dist/RELEASE_NOTES.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: ChaoxingPilot ${{ steps.meta.outputs.tag_name }}
+          draft: ${{ steps.meta.outputs.draft == 'true' }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          body_path: dist/RELEASE_NOTES.md
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/ChaoxingPilot-Lite.tar.gz
+            dist/TikuAdapter-Addon.tar.gz
+            dist/ChaoxingPilot.tar.gz
+            dist/SHA256SUMS.txt

@@ -1,0 +1,39 @@
+# Byte-compiled / Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Virtual environments
+venv/
+.venv/
+
+# Build & release artifacts
+build/
+dist/
+
+# Personal runtime data & secrets (NEVER commit)
+config.json
+config.json.corrupt.*.bak
+cookies.json
+data/
+logs/
+课程页调试_*.html
+错题报告/
+考试答题日志/
+
+# Third-party TikuAdapter (fetched on demand in CI/release or locally)
+tikuAdapter/
+
+# Temp / backup / local scratch
+*.tmp
+*.bak
+chaoxing2.py
+test_decode.py
+
+# IDE & OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
