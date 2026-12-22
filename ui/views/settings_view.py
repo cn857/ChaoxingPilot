@@ -765,6 +765,18 @@ class SettingsView(QWidget):
         ap_row.addStretch(1)
         gl.addLayout(ap_row)
 
+        notify_row = QHBoxLayout()
+        notify_row.setSpacing(10)
+        self._notify_on_finish_sw = self._make_switch(gen_card, True)
+        self._notify_on_finish_sw.checkedChanged.connect(self._on_notify_switch_changed)
+        notify_row.addWidget(self._notify_on_finish_sw)
+        notify_row.addWidget(BodyLabel("任务完成时弹出系统通知", gen_card))
+        notify_row.addWidget(
+            CaptionLabel("前后台及托盘均提醒，防止窗口被遮挡漏看", gen_card),
+            1,
+        )
+        gl.addLayout(notify_row)
+
         dir_row = QHBoxLayout()
         dir_row.setSpacing(12)
         dir_row.addWidget(BodyLabel("便携目录", gen_card))
@@ -1077,11 +1089,12 @@ class SettingsView(QWidget):
             self._browser_fallback_sw.setChecked(bool(opts.browser_fallback))
             self._browser_show_window_sw.setChecked(bool(opts.browser_show_window))
 
-            # Appearance
+            # Appearance & notifications
             appearance = ui.appearance_mode or "System"
             self._appearance_combo.setCurrentText(
                 APPEARANCE_VAL_TO_LABEL.get(appearance, "跟随系统")
             )
+            self._notify_on_finish_sw.setChecked(bool(ui.notify_on_finish))
             self._saved_providers_snapshot = self._capture_providers_snapshot()
             self._refresh_unsaved_indicator(reset_if_clean=True)
         finally:
@@ -1147,10 +1160,11 @@ class SettingsView(QWidget):
         opts.browser_fallback = bool(self._browser_fallback_sw.isChecked())
         opts.browser_show_window = bool(self._browser_show_window_sw.isChecked())
 
-        # Appearance
+        # Appearance & notifications
         ui.appearance_mode = APPEARANCE_LABEL_TO_VAL.get(
             self._appearance_combo.currentText(), "System"
         )
+        ui.notify_on_finish = bool(self._notify_on_finish_sw.isChecked())
 
     def _collect_temp_tiku_config(self) -> TikuConfig:
         tmp_cfg = copy.deepcopy(self._controller.config)
@@ -1386,6 +1400,11 @@ class SettingsView(QWidget):
             return
         mode = APPEARANCE_LABEL_TO_VAL.get(label, "System")
         self.appearance_changed.emit(mode)
+
+    def _on_notify_switch_changed(self, checked: bool) -> None:
+        if self._loading_config:
+            return
+        self._controller.config.ui.notify_on_finish = bool(checked)
 
     def _on_adapter_start_clicked(self) -> None:
         url = self._adapter_url_edit.text().strip()

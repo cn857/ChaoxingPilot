@@ -1544,5 +1544,122 @@ class TestControllerAndViews(unittest.TestCase):
             _process_events(self.app)
 
 
+    def test_task_finish_system_notification_and_settings_switch(self) -> None:
+        import json
+        from pathlib import Path
+        from ui.main_window import MainWindow
+
+        # 1. Config default, legacy missing field fallback, and config.example.json
+        self.assertTrue(AppConfig().ui.notify_on_finish)
+        self.assertTrue(AppConfig.from_dict({"ui": {}}).ui.notify_on_finish)
+        self.assertFalse(AppConfig.from_dict({"ui": {"notify_on_finish": False}}).ui.notify_on_finish)
+        example_path = Path(__file__).resolve().parent.parent / "config.example.json"
+        example_data = json.loads(example_path.read_text(encoding="utf-8-sig"))
+        self.assertTrue(example_data["ui"]["notify_on_finish"])
+
+        win = MainWindow(auto_init_adapter=False, skip_save_on_exit=True)
+        try:
+            sv = win.settings_view
+            ctrl = win.controller
+
+            # 2. SettingsView switch load/collect & live toggle sync
+            cfg = AppConfig()
+            cfg.ui.notify_on_finish = False
+            ctrl.config = cfg
+            sv.load_from_config(cfg)
+            self.assertFalse(sv._notify_on_finish_sw.isChecked())
+
+            sv._notify_on_finish_sw.setChecked(True)
+            _process_events(self.app)
+            self.assertTrue(ctrl.config.ui.notify_on_finish)
+
+            out = AppConfig()
+            sv.collect_into_config(out)
+            self.assertTrue(out.ui.notify_on_finish)
+
+            # 3. Normal completion sends Information notification with count & duration
+            with mock.patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=True), \
+                 mock.patch.object(win._tray, "supportsMessages", return_value=True), \
+                 mock.patch.object(win._tray, "isVisible", return_value=True), \
+                 mock.patch.object(win._tray, "showMessage") as m_msg:
+                ctrl._last_task_summary = {
+                    "total_courses": 3,
+                    "completed_courses": 3,
+                    "elapsed_sec": 754.0,
+                    "error_message": "",
+                    "stopped": False,
+                }
+                win._on_task_finished(False)
+                m_msg.assert_called_once()
+                title, body, icon, timeout_ms = m_msg.call_args[0]
+                self.assertIn("已完成", title)
+                self.assertIn("3/3", body)
+                self.assertIn("12:34", body)
+                self.assertEqual(icon, QSystemTrayIcon.MessageIcon.Information)
+                self.assertGreaterEqual(timeout_ms, 3000)
+
+                # 4. Error interruption sends Warning notification with reason
+                m_msg.reset_mock()
+                ctrl._last_task_summary = {
+                    "total_courses": 3,
+                    "completed_courses": 1,
+                    "elapsed_sec": 90.0,
+                    "error_message": "网络超时",
+                    "stopped": False,
+                }
+                win._on_task_finished(False)
+                m_msg.assert_called_once()
+                e_title, e_body, e_icon, _ = m_msg.call_args[0]
+                self.assertIn("异常", e_title)
+                self.assertIn("1/3", e_body)
+                self.assertIn("网络超时", e_body)
+                self.assertEqual(e_icon, QSystemTrayIcon.MessageIcon.Warning)
+
+                # 5. Stopped / disabled / force_quit suppress notification
+                m_msg.reset_mock()
+                win._on_task_finished(True)
+                m_msg.assert_not_called()
+
+                ctrl.config.ui.notify_on_finish = False
+                ctrl._last_task_summary = {
+                    "total_courses": 1,
+                    "completed_courses": 1,
+                    "elapsed_sec": 5.0,
+                    "error_message": "",
+                    "stopped": False,
+                }
+                win._on_task_finished(False)
+                m_msg.assert_not_called()
+
+                ctrl.config.ui.notify_on_finish = True
+                win._force_quit = True
+                win._on_task_finished(False)
+                m_msg.assert_not_called()
+                win._force_quit = False
+
+            # 6. Clicking notification activates window and switches to MonitorView
+            win.switchTo(win.courses_view)
+            with mock.patch.object(win, "show_and_activate") as m_act:
+                win._on_tray_message_clicked()
+            m_act.assert_called_once()
+            self.assertIs(win.stackedWidget.currentWidget(), win.monitor_view)
+
+            # 7. When settings has unsaved LLM edits, notification click activates without leaving
+            win.switchTo(sv)
+            sv._pivot.setCurrentItem("providers")
+            sv._stack.setCurrentWidget(sv._page_providers)
+            sv._add_llm_row(None)
+            _process_events(self.app)
+            self.assertTrue(sv.has_unsaved_providers_changes())
+            with mock.patch.object(win, "show_and_activate") as m_act:
+                win._on_tray_message_clicked()
+            m_act.assert_called_once()
+            self.assertIs(win.stackedWidget.currentWidget(), sv)
+        finally:
+            win.close()
+            win.deleteLater()
+            _process_events(self.app)
+
+
 if __name__ == "__main__":
     unittest.main()

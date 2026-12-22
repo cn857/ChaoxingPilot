@@ -81,6 +81,7 @@ class AppController(QObject):
         self._nickname = ""
         self._task_running = False
         self._is_paused = False
+        self._last_task_summary: dict[str, Any] = {}
         self._cx: ChaoXing | None = None
         self.ongoing_courses: list[dict[str, Any]] = []
         self.over_courses: list[dict[str, Any]] = []
@@ -120,6 +121,11 @@ class AppController(QObject):
     @property
     def is_stopping(self) -> bool:
         return self._stop_event.is_set()
+
+    @property
+    def last_task_summary(self) -> dict[str, Any]:
+        with self._state_lock:
+            return dict(self._last_task_summary)
 
     # ------------------------------------------------------------------
     # Internal logging / event helpers
@@ -379,11 +385,23 @@ class AppController(QObject):
 
         courses_snapshot = list(selected_courses)
         run_mode = (mode or "all").strip() or "all"
+        started_at = time.monotonic()
+
+        with self._state_lock:
+            self._last_task_summary = {
+                "total_courses": len(courses_snapshot),
+                "completed_courses": 0,
+                "elapsed_sec": 0.0,
+                "error_message": "",
+                "stopped": False,
+            }
 
         self._safe_emit(self.task_started, len(courses_snapshot))
 
         def worker() -> None:
             total_courses = len(courses_snapshot)
+            completed_courses = 0
+            error_message = ""
             stopped = False
             try:
                 for pos, course in enumerate(courses_snapshot, start=1):
@@ -420,16 +438,27 @@ class AppController(QObject):
                             browser_fallback=browser_fallback,
                             browser_show_window=browser_show_window,
                         )
+                    completed_courses += 1
                     self._emit_log("ok", f"===== 完成课程 [{idx}] {name} =====")
             except TaskStoppedError:
                 stopped = True
                 self._emit_log("warn", "任务已被用户手动停止。")
             except ChaoXingError as exc:
+                error_message = str(exc).strip() or exc.__class__.__name__
                 self._emit_log("error", f"执行失败：{exc}")
             except Exception as exc:
+                error_message = str(exc).strip() or exc.__class__.__name__
                 self._emit_log("error", f"执行出现未预期异常：{exc}")
             finally:
+                elapsed_sec = max(0.0, time.monotonic() - started_at)
                 with self._state_lock:
+                    self._last_task_summary = {
+                        "total_courses": total_courses,
+                        "completed_courses": completed_courses,
+                        "elapsed_sec": elapsed_sec,
+                        "error_message": error_message,
+                        "stopped": stopped,
+                    }
                     self._task_running = False
                     self._is_paused = False
                     self._pause_event.clear()

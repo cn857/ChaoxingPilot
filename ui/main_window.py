@@ -27,6 +27,7 @@ from ui.controller import AppController
 from ui.theme import (
     apply_app_theme,
     clamp_position_to_screens,
+    format_duration,
     get_app_icon,
     install_crisp_fluent_menus,
     parse_geometry,
@@ -286,6 +287,7 @@ class MainWindow(FluentWindow):
 
         self._tray.setContextMenu(self._tray_menu)
         self._tray.activated.connect(self._on_tray_activated)
+        self._tray.messageClicked.connect(self._on_tray_message_clicked)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self._tray.show()
 
@@ -368,11 +370,57 @@ class MainWindow(FluentWindow):
         self._act_pause.setEnabled(False)
         self._update_tray_tooltip("正在停止任务…")
 
+    def _notify_task_finished(self, stopped: bool) -> None:
+        if stopped or self._cleaned_up or self._force_quit:
+            return
+        if not bool(self.controller.config.ui.notify_on_finish):
+            return
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        if not self._tray.supportsMessages():
+            return
+
+        summary = self.controller.last_task_summary
+        total = safe_int(summary.get("total_courses"), 0)
+        done = safe_int(summary.get("completed_courses"), 0)
+        elapsed = format_duration(summary.get("elapsed_sec") or 0)
+        err = str(summary.get("error_message") or "").strip()
+
+        if err:
+            if len(err) > 100:
+                err = err[:97] + "…"
+            title = "ChaoxingPilot — 任务执行异常"
+            prefix = f"已完成 {done}/{total} 门课程，" if total > 0 else ""
+            body = f"{prefix}异常中断：{err}"
+            icon = QSystemTrayIcon.MessageIcon.Warning
+        else:
+            title = "ChaoxingPilot — 任务已完成"
+            if total > 0:
+                body = f"已完成 {done}/{total} 门课程，用时 {elapsed}。点击查看运行监控。"
+            else:
+                body = "全部任务已执行完毕，点击查看运行监控。"
+            icon = QSystemTrayIcon.MessageIcon.Information
+
+        try:
+            if not self._tray.isVisible():
+                self._tray.show()
+            self._tray.showMessage(title, body, icon, 6000)
+        except Exception:
+            pass
+
     def _on_task_finished(self, stopped: bool) -> None:
         self._act_pause.setEnabled(False)
         self._act_pause.setIcon(FIF.PAUSE)
         self._act_pause.setText("暂停任务")
-        self._update_tray_tooltip("任务已停止" if stopped else "全部任务已完成")
+        summary = self.controller.last_task_summary
+        err = str(summary.get("error_message") or "").strip()
+        if stopped:
+            self._update_tray_tooltip("任务已停止")
+        elif err:
+            self._update_tray_tooltip("任务异常中断")
+        else:
+            self._update_tray_tooltip("全部任务已完成")
+        self._notify_task_finished(stopped)
 
     def _on_chaoxing_event(self, event: dict) -> None:
         if not isinstance(event, dict):
@@ -398,6 +446,17 @@ class MainWindow(FluentWindow):
             QSystemTrayIcon.ActivationReason.DoubleClick,
         ):
             self.show_and_activate()
+
+    def _on_tray_message_clicked(self) -> None:
+        self.show_and_activate()
+        if self.stackedWidget.currentWidget() is self.monitor_view:
+            return
+        if (
+            self.stackedWidget.currentWidget() is self.settings_view
+            and self.settings_view.has_unsaved_providers_changes()
+        ):
+            return
+        self.switchTo(self.monitor_view)
 
     def _on_tray_pause_clicked(self) -> None:
         if self.controller.task_running and not self.controller.is_stopping:

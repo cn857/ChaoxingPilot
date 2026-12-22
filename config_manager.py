@@ -339,11 +339,13 @@ class AccountConfig:
 class UiConfig:
     appearance_mode: str = "System"
     window_geometry: str = "1120x740"
+    notify_on_finish: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "appearance_mode": self.appearance_mode,
             "window_geometry": self.window_geometry,
+            "notify_on_finish": self.notify_on_finish,
         }
 
     @classmethod
@@ -353,6 +355,7 @@ class UiConfig:
         return cls(
             appearance_mode=_as_str(data.get("appearance_mode"), "System"),
             window_geometry=_as_str(data.get("window_geometry"), "1120x740"),
+            notify_on_finish=_as_bool(data.get("notify_on_finish"), True),
         )
 
 

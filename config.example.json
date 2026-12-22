@@ -59,6 +59,7 @@
   },
   "ui": {
     "appearance_mode": "System",
-    "window_geometry": "1120x740"
+    "window_geometry": "1120x740",
+    "notify_on_finish": true
   }
 }
